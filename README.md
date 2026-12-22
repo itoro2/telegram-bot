@@ -114,6 +114,10 @@ docker run -d \
   mimir-telegram-bot
 ```
 
+The image runs `node dist/index.js` directly (exec-form `CMD`, node as PID 1),
+the same program `npm start` runs, so `docker stop` triggers the graceful
+drain described in [Graceful shutdown](#graceful-shutdown).
+
 `.env.example` ships with the live Stellar Testnet contract ids, so the only two
 values you must supply are `BOT_TOKEN` and `TELEGRAM_CHAT_ID`. To split traffic,
 set `TELEGRAM_MARKET_CHAT_ID` and/or `TELEGRAM_SQUAD_CHAT_ID`; each overrides the
@@ -240,6 +244,14 @@ failures from intentional stops:
 | `4` | CLI usage/input error | Fix the invocation or input; do not retry unchanged. |
 | `130` | A second `SIGINT` forced exit during the graceful-shutdown drain | Intentional operator stop, not an application crash. |
 | `143` | A second `SIGTERM` forced exit during the graceful-shutdown drain | Intentional stop/deploy termination, not an application crash. |
+
+Codes `2`, `3`, and `4` are currently reserved: they are documented in the
+exit-code taxonomy (`src/exitCodes.ts`) ahead of their wiring so the numbering
+stays stable for supervisors, but no code path emits them yet. A test
+(`tests/exit-codes.test.mjs`) requires every documented code to have a call
+site — passed to `process.exit()` or returned by a CLI — or an explicit
+reserved entry with a reason, so a code cannot silently stay dead or become
+emitted without the reserved entry being removed.
 
 Statuses `130` and `143` use the POSIX `128 + signal number` convention.
 They are emitted only when the same shutdown signal arrives again while the
@@ -504,8 +516,13 @@ truncated by the per-cycle cap, cursor loads, stale cursors and cursor write
 failures.
 
 It is an append-only JSONL file (`data/audit.jsonl` by default; `AUDIT_FILE`
-changes it, leaving the value empty disables it). The poller appends after every
-cycle, so the trail survives restarts alongside the cursor. Read it two ways:
+changes it, leaving the value empty disables it). The active file rotates by
+size into `<AUDIT_FILE>.1`, `<AUDIT_FILE>.2`, … once appending would exceed
+`AUDIT_FILE_MAX_BYTES` (default `1048576` bytes / 1 MiB; `0` disables rotation),
+keeping at most `AUDIT_FILE_MAX_GENERATIONS` rotated archives (default `5`; `0`
+keeps no archives). The poller appends after every cycle, so the trail survives
+restarts alongside the cursor. Both `npm run audit` and `/audit` read across
+rotated generations in chronological order:
 
 ```bash
 npm run audit                  # report from data/audit.jsonl
@@ -1126,6 +1143,30 @@ last completed cycle. The teardown after the flush is capped too —
 `SHUTDOWN_TIMEOUT_MS + 10000` ms, then the process exits `1` with the cursor
 file already written.
 
+### Under the container entrypoint
+
+The production `Dockerfile` starts the bot with `CMD ["node", "dist/index.js"]`
+in exec form, so node itself is PID 1 and receives the runtime's stop signal
+directly (it used to be `npm start`, which put npm at PID 1 between the signal
+and the handlers above). With that entrypoint:
+
+- `docker stop` / a Kubernetes pod termination sends `SIGTERM` to node, which
+  runs the drain above and exits `0` once the cursor is flushed and teardown
+  completes.
+- A second `SIGTERM` while the drain runs exits `143` immediately (the cursor
+  file stays intact, as above).
+- The runtime's grace period must cover the drain: the worst case is
+  `SHUTDOWN_TIMEOUT_MS + 10000` ms (20 s at the default) before the teardown cap
+  forces exit `1`. Docker's default `--stop-timeout` / Compose
+  `stop_grace_period` and Kubernetes' default `terminationGracePeriodSeconds`
+  are 10 s and 30 s; raise the Docker/Compose value (for example
+  `stop_grace_period: 30s`) or lower `SHUTDOWN_TIMEOUT_MS` if the runtime would
+  otherwise `SIGKILL` the process mid-drain. A `SIGKILL` skips the flush, so the
+  bot resumes from the last completed cycle's cursor.
+- Nothing else changes: same entry point, environment variables, exit codes,
+  and `/health` behaviour as `npm start`. Non-Docker deployments (Railway's
+  `npm start`, a local `npm start`) are unaffected.
+
 Where the drain is visible:
 
 | Where | Field |
@@ -1225,11 +1266,13 @@ proxy requirements, secret lifecycle, verification, and rollback steps.
 | `GET /health/diag` | The same report `/export` produces in the chat, as plain text. `404` when log capture is off. For an operator with host access but no seat in the chat. |
 | `GET /atom` | Opt-in (`ATOM_FEED_ENABLED=true`), read-only Atom 1.0 feed of the most recent decoded events, bounded by `ATOM_FEED_MAX_ENTRIES`. `404` while disabled, `405` for non-GET. Inherits the health listener's bind address and bearer token. See [HTTP endpoints](docs/http-endpoints.md). |
 
-**Container Healthcheck:** A dedicated CLI probe is available for Docker `HEALTHCHECK` or Kubernetes `exec` probes. It reads the same environment variables and exits `0` on success:
+**Container Healthcheck:** A dedicated CLI probe is available for Docker `HEALTHCHECK` or Kubernetes `exec` probes. It reads the same environment variables (`HEALTH_HOST`, `HEALTH_PORT`, and `HEALTH_AUTH_TOKEN`) and exits `0` on success:
 ```bash
 npm run healthcheck
 # or: node dist/healthcheck.js
 ```
+
+When `HEALTH_AUTH_TOKEN` is set, the probe sends `Authorization: Bearer <token>` on its request so non-loopback deployments that require authentication pass their own probe. The token is never printed in probe output. The probe bounds the buffered response body to 64 KiB and appends `(truncated)` to any non-200 failure message that was cut short.
 
 The JSON body is operational status only: poller counters, ledgers, truncated
 cursors, whether a target has an error, automatic floor rewinds
@@ -1383,7 +1426,7 @@ src/
   dev/
     seedCursor.ts          credential-free local cursor seeder (npm run seed:cursor)
   stellar/
-    client.ts              Soroban RPC client + explorer links (tx + contract)
+    client.ts              Soroban RPC client + explorer links (tx, account incl. muxed M…, contract)
     events.ts              cursor-paginated getEvents (+ the standalone CLI)
     decode.ts              typed decoding of both contracts' events
     replay.ts              cursor-range replay engine + runReplayCli() (npm run replay)
@@ -1457,9 +1500,11 @@ what it claims. Two checks enforce that, and CI runs both after `npm ci`:
 
 - `npm run lockfile:check` — offline. The lockfile is `lockfileVersion` 3, its
   root entry matches `package.json`'s dependency ranges exactly, every package
-  resolves to a `registry.npmjs.org` tarball with a `sha512` integrity hash, and
-  every direct dependency is pinned at the top level. Drift is reported by
-  package name instead of being silently re-resolved.
+  resolves to a `registry.npmjs.org` tarball with a `sha512` integrity hash,
+  every direct dependency is pinned at the top level, and no package declares
+  install-time lifecycle scripts (`hasInstallScript: true`) unless it is on the
+  reviewed `INSTALL_SCRIPT_ALLOWLIST` in `scripts/check-lockfile.mjs`. Drift is
+  reported by package name instead of being silently re-resolved.
 - `npm run lockfile:reproduce` — asks npm to regenerate the lockfile from itself
   in a scratch directory and fails if the resolved package set changes, so a
   hand-edited or partially-resolved lockfile cannot land. The repository working
