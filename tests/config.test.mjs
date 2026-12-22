@@ -53,6 +53,7 @@ function validBotEnv(overrides = {}) {
     STELLAR_RPC_URL: undefined,
     STELLAR_HORIZON_URL: undefined,
     STELLAR_NETWORK_PASSPHRASE: undefined,
+    TELEGRAM_WEBHOOK_URL: undefined,
     ...overrides,
   };
 }
@@ -463,5 +464,41 @@ test("loadConfig: ATOM_FEED_SELF_URL accepts https and rejects http", () => {
       assert.ok(err.problems.some((p) => p.includes("ATOM_FEED_SELF_URL")));
       return true;
     });
+  });
+});
+
+// ── Webhook URL ───────────────────────────────────────────────────────────────
+
+test("loadConfig: TELEGRAM_WEBHOOK_URL with http:// is rejected", () => {
+  withEnv(validBotEnv({ TELEGRAM_WEBHOOK_URL: "http://bot.example.invalid/hook" }), () => {
+    assert.throws(() => loadConfig(), (err) => {
+      assert.ok(err instanceof ConfigError);
+      assert.ok(
+        err.problems.some((p) => p.includes("TELEGRAM_WEBHOOK_URL") && p.includes("https://")),
+      );
+      return true;
+    });
+  });
+});
+
+test("loadConfig: TELEGRAM_WEBHOOK_URL with https:// is accepted", () => {
+  withEnv(validBotEnv({ TELEGRAM_WEBHOOK_URL: "https://bot.example.invalid/hook" }), () => {
+    assert.equal(loadConfig().telegramWebhookUrl, "https://bot.example.invalid/hook");
+  });
+});
+
+test("loadConfig: TELEGRAM_WEBHOOK_URL that is not a URL is rejected", () => {
+  withEnv(validBotEnv({ TELEGRAM_WEBHOOK_URL: "not a url" }), () => {
+    assert.throws(() => loadConfig(), (err) => {
+      assert.ok(err instanceof ConfigError);
+      assert.ok(err.problems.some((p) => p.includes("TELEGRAM_WEBHOOK_URL")));
+      return true;
+    });
+  });
+});
+
+test("loadConfig: long polling without TELEGRAM_WEBHOOK_URL is unaffected", () => {
+  withEnv(validBotEnv(), () => {
+    assert.equal(loadConfig().telegramWebhookUrl, null);
   });
 });
