@@ -1694,6 +1694,7 @@ export const CONFIG_KEYS: readonly ConfigKeySpec[] = [
   { key: "TELEGRAM_SQUAD_MESSAGE_THREAD_ID", secret: false },
   { key: "TELEGRAM_DEFAULT_TOPIC_ID", secret: false },
   { key: "TELEGRAM_CATEGORY_TOPICS", secret: false },
+  { key: "TELEGRAM_WEBHOOK_URL", secret: false },
   { key: "ALLOWED_CHAT_IDS", secret: true },
   { key: "OPERATOR_TELEGRAM_USER_ID", secret: true },
   { key: "POLL_INTERVAL_MS", secret: false, hasBuiltInDefault: true },

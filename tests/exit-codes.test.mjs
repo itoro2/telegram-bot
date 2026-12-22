@@ -109,12 +109,6 @@ const RESERVED_EXIT_CODES = {
     "threshold, so nothing emits this code yet; it is documented now " +
     "so the number stays stable for supervisors when that deliberate " +
     "restart exit is wired up.",
-  EXIT_USAGE:
-    "Reserved for the CLI usage/input-error exit (code 4). Existing " +
-    "CLI entry points still exit with their historical numeric codes " +
-    "and have not been migrated to this taxonomy, so nothing emits " +
-    "this code yet; migrating them changes operator-visible statuses " +
-    "and belongs in its own change.",
 };
 
 /**

@@ -8,6 +8,17 @@ All notable changes to this project are documented here.
 
 ### Added
 
+**Scan diff JSON output** (#1315)
+
+- `npm run scan-diff -- <before.json> <after.json> --json` prints a versioned
+  `{ schemaVersion, before, after, diffs }` document instead of the text
+  report, described by `docs/schemas/scan-diff.schema.json`. Big integers are
+  decimal strings, an absent `before`/`after` key means the field did not
+  exist in that report and `null` means it was null. Text output and exit codes
+  are unchanged; `formatDiffsJson()` and `SCAN_DIFF_SCHEMA_VERSION` are
+  exported from `src/scan-diff-cli.ts`. Covered by
+  `tests/scan-diff-cli.test.mjs`.
+
 **Root config reference check** (#1348)
 
 - `npm run check:config-refs` (`scripts/check-config-references.mjs`) reads the
@@ -202,6 +213,16 @@ All notable changes to this project are documented here.
   verbatim with its original spelling; the redundant public/neutral key sets are
   removed so the keep rule ("not private → kept") is explicit. Covered by
   `tests/app-links.test.mjs`.
+- `highlightLevel()` in `src/notifications/highlights.ts` now rejects highlight
+  thresholds where `huge` is below `large` (after defaults are applied) with
+  `InvalidHighlightThresholdsError`, instead of silently swapping their
+  precedence. The new `validateHighlightThresholds()` runs the same check. A
+  threshold `<= 0` still turns that level off, equal thresholds still classify
+  as `huge`, and defaults are unchanged. For affected stake/deposit events,
+  `formatEvent()` (MarkdownV2) renders its existing fallback message and
+  `formatPlainTextEvent()` its minimal line, as they do for an invalid marker;
+  the HTML formatter does not use highlights and is unaffected. Covered by
+  `tests/highlights.test.mjs`.
 - The production Docker image (`runner` stage) now starts with
   `CMD ["node", "dist/index.js"]` instead of `CMD ["npm", "start"]`, so node is
   PID 1 and `SIGTERM` from `docker stop` or an orchestrator reaches the graceful

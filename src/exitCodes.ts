@@ -23,10 +23,11 @@
  * │      │                     │ API. Restarting will not help; the token   │
  * │      │                     │ must be replaced before restart.           │
  * ├──────┼─────────────────────┼────────────────────────────────────────────┤
- * │  4   │ EXIT_USAGE          │ CLI usage error: bad arguments, malformed  │
- * │      │                     │ base64, or invalid XDR passed to the       │
- * │      │                     │ offline decode CLI. Restarting will not    │
- * │      │                     │ help; fix the invocation or input.         │
+ * │  4   │ EXIT_USAGE          │ CLI usage error: bad flags, arguments, or  │
+ * │      │                     │ subcommands (including mock-run, mock-rpc, │
+ * │      │                     │ cursor-cli, doctor-cli, config-cli, and    │
+ * │      │                     │ seedCursor). Restarting will not help; fix │
+ * │      │                     │ the invocation.                            │
  * ├──────┼─────────────────────┼────────────────────────────────────────────┤
  * │  3   │ EXIT_RPC_PERSISTENT │ Persistent Stellar RPC failure: the        │
  * │      │                     │ consecutive-failure counter reached        │

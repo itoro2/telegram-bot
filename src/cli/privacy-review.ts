@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+
+import { isDirectExecution } from "../cli.js";
 import { redactText } from "../redact.js";
 
 /** Categories of finding produced by the privacy review. */
@@ -264,8 +265,7 @@ export async function runPrivacyReviewCli(
   }
 }
 
-const invokedPath = process.argv[1];
-if (invokedPath && import.meta.url === pathToFileURL(invokedPath).href) {
+if (isDirectExecution(import.meta.url)) {
   void runPrivacyReviewCli().then((code) => {
     process.exit(code);
   });
